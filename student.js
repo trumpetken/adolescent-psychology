@@ -6,6 +6,13 @@ const fresh=()=>({seen:[],placements:{},order:shuffle(cardIds),history:[],tutori
 let identity=null,state=fresh(),library=false,preview=false,active=false,modalScene=null,toastTimer,network=null,uid=null,online=false,saveSeq=0,sessionVersion=0;
 let view={x:0,y:0,z:1},minZ=1,points=new Map(),gesture=null,drag=null,rosterData={},chosenSeat=null;
 const viewport=$('viewport'),map=$('map');
+// 圖片庫觸控手勢：停留 300ms 才拿起圖卡；移動超過 8px 則改為滑動。
+const CARD_HOLD_MS=300;
+const CARD_MOVE_TOLERANCE=8;
+let cardGesture=null, libraryScroll=0;
+const touchHint=window.matchMedia('(any-pointer: coarse)').matches;
+const libraryHint=document.querySelector('#library .libhead small');
+if(libraryHint)libraryHint.textContent='左右滑動瀏覽；手指長按圖卡再拖曳配對。滑鼠可直接拖曳。';
 function status(s){$('sync').textContent=s;}
 function toast(s){$('toast').textContent=s;$('toast').hidden=false;clearTimeout(toastTimer);toastTimer=setTimeout(()=>$('toast').hidden=true,2200);}
 function position(e,arr){['left','top','width','height'].forEach((k,i)=>{if(arr[i]!==undefined)e.style[k]=arr[i]+'px';});}
@@ -22,8 +29,8 @@ function renderLayers(){const root=$('layers');root.replaceChildren();for(const 
  const slot=mk('div','slot '+(c?'filled':'empty'));slot.dataset.slot=s.id;slot.tabIndex=0;slot.setAttribute('role','button');slot.setAttribute('aria-label',`配對框 ${s.id}${c?' 已放入圖卡 '+c:' 空白'}`);position(slot,s.box);if(c){slot.append(pic(c));let actions=mk('div','slot-actions');let pre=makeButton('🔍',()=>openCard(c));pre.title='放大查看';pre.setAttribute('aria-label','放大查看圖卡');let rem=makeButton('✕',()=>remove(s.id));rem.title='移回圖片庫';rem.setAttribute('aria-label','移回圖片庫');actions.append(pre,rem);slot.append(actions);}else slot.append(mk('span','', '放置圖卡'));root.append(slot);
  if(isSeen&&!preview)for(const [x,y,w,t,dir] of s.dialogs){const d=mk('div','dialogue '+dir,t);position(d,[x,y,w]);root.append(d);}}
 }
-function renderCards(){const root=$('cards');const scroll=root.scrollLeft;root.replaceChildren();for(const id of state.order){const used=Object.values(state.placements).includes(id);let c=mk('div','card'+(used?' used':''));c.dataset.card=id;let picture=mk('div','picture');picture.setAttribute('aria-label','拖曳圖卡 '+id);picture.append(pic(id));if(!used)picture.addEventListener('pointerdown',e=>startDrag(e,id,null));let pre=makeButton('🔍',()=>openCard(id),'magnify');pre.title='放大查看';pre.setAttribute('aria-label','放大查看圖卡');let badge=mk('div','cardbadge',used?'已放置':'拖曳配對');c.append(picture,pre,badge);root.append(c);}root.scrollLeft=scroll;}
-function setLibrary(v){library=v;$('library').hidden=!v;$('libraryToggle').hidden=v;$('libraryToggle').setAttribute('aria-expanded',String(v));}
+function renderCards(){const root=$('cards');const scroll=library?root.scrollLeft:libraryScroll;root.replaceChildren();for(const id of state.order){const used=Object.values(state.placements).includes(id);let c=mk('div','card'+(used?' used':''));c.dataset.card=id;let picture=mk('div','picture');picture.setAttribute('aria-label','拖曳圖卡 '+id);picture.append(pic(id));picture.addEventListener('pointerdown',e=>beginCardGesture(e,id,used));let pre=makeButton('🔍',()=>openCard(id),'magnify');pre.title='放大查看';pre.setAttribute('aria-label','放大查看圖卡');let badge=mk('div','cardbadge',used?'已放置':touchHint?'長按拖曳':'拖曳配對');c.append(picture,pre,badge);root.append(c);}if(library)root.scrollLeft=scroll;}
+function setLibrary(v){if(!v){clearCardGesture();if(library)libraryScroll=$('cards').scrollLeft;}library=v;$('library').hidden=!v;$('libraryToggle').hidden=v;$('libraryToggle').setAttribute('aria-expanded',String(v));if(v)$('cards').scrollLeft=libraryScroll;}
 
 function pushUndo(){state.history.push(clone(state.placements));if(state.history.length>30)state.history.shift();}
 function put(id,target){if(!cardIds.includes(id)||!cardIds.includes(target))return;const from=Object.keys(state.placements).find(k=>state.placements[k]===id);if(from===target){render();return;}pushUndo();const old=state.placements[target];if(from){if(old)state.placements[from]=old;else delete state.placements[from];}state.placements[target]=id;save();render();}
@@ -32,7 +39,7 @@ function undo(){if(!state.history.length)return;state.placements=state.history.p
 function openModal(title,body,foot){$('modalTitle').textContent=title;$('modalBody').replaceChildren(...body);$('modalFoot').replaceChildren(...foot);if(!$('modal').open)$('modal').showModal();}
 function openScene(id){const s=scenes.find(x=>x.id===id);if(!s)return;modalScene=id;const frame=mk('div');function load(replay=false){const img=mk('img');img.alt='情境 '+id+' 動畫';img.src=scenePath(id)+(replay?'?replay='+Date.now():'');img.onerror=()=>{const fallback=mk('div','scene-fallback');fallback.append(mk('strong','','GIF 尚未放入：scene'+id+'.gif'));for(const d of s.dialogs)fallback.append(mk('p','',d[3]));frame.replaceChildren(fallback);};frame.replaceChildren(img);}load();openModal('情境 '+id,[frame],[makeButton('↻ 重新播放',()=>load(true)),makeButton('看完了，返回教室',()=> $('modal').close(),'primary')]);}
 function openCard(id){modalScene=null;openModal('心理變化圖卡',[pic(id)],[makeButton('返回',()=> $('modal').close(),'primary')]);}
-function help(){modalScene=null;const list=mk('ol','help-steps');for(const t of ['點擊人物或黃色驚嘆號，觀看情境動畫；關閉後對話保留在地圖上。','單指拖曳空白地圖、雙指縮放；電腦可用滑鼠滾輪。','點底部圖卡庫，左右滑動；直接拖曳圖卡到黑框即可配對。','已放入的圖卡可拖移、交換、放大或移回圖卡庫；撤銷可以復原。','這是自由探索活動，沒有正誤提示。'])list.append(mk('li','',t));openModal('操作說明',[list],[makeButton('開始探索',()=>{state.tutorial=true;save({cloud:false});$('modal').close();},'primary')]);}
+function help(){modalScene=null;const list=mk('ol','help-steps');for(const t of ['點擊人物或黃色驚嘆號，觀看情境動畫；關閉後對話保留在地圖上。','單指拖曳空白地圖、雙指縮放；電腦可用滑鼠滾輪。','點底部圖卡庫，手指可直接左右滑動圖片；長按圖卡約 0.3 秒，浮起後拖到黑框。電腦滑鼠可直接拖曳。','已放入的圖卡可拖移、交換、放大或移回圖卡庫；撤銷可以復原。','這是自由探索活動，沒有正誤提示。'])list.append(mk('li','',t));openModal('操作說明',[list],[makeButton('開始探索',()=>{state.tutorial=true;save({cloud:false});$('modal').close();},'primary')]);}
 $('modalX').onclick=()=>$('modal').close();$('modal').addEventListener('close',()=>{if(modalScene){if(!state.seen.includes(modalScene)){state.seen.push(modalScene);save();render();}modalScene=null;}$('modalBody').replaceChildren();});
 function confirmModal(title,text,fn){modalScene=null;openModal(title,[mk('p','',text)],[makeButton('取消',()=>$('modal').close()),makeButton('確認',()=>{$('modal').close();fn();},'primary')]);}
 function measure(){const w=viewport.clientWidth,h=viewport.clientHeight;if(!w||!h)return;minZ=Math.min(w/W,h/H);}
@@ -51,15 +58,55 @@ $('plus').onclick=()=>centerZoom(1.25);$('minus').onclick=()=>centerZoom(.8);$('
 new ResizeObserver(()=>{if(!active)return;const old=minZ;measure();if(view.z<=old*1.01)fit();else constrain();}).observe(viewport);
 function clearTarget(){document.querySelectorAll('.slot.target').forEach(e=>e.classList.remove('target'));}
 function targetAt(x,y){return document.elementFromPoint(x,y)?.closest('[data-slot]')||null;}
-function startDrag(e,id,from){if(drag||!cardIds.includes(id))return;e.preventDefault();try{document.body.setPointerCapture(e.pointerId);}catch{}drag={id,from,pointer:e.pointerId,wasLibrary:library};setLibrary(false);render();$('ghost').replaceChildren(pic(id));$('ghost').hidden=false;moveDrag(e);}
-function moveDrag(e){if(!drag||drag.pointer!==e.pointerId)return;if(e.cancelable)e.preventDefault();$('ghost').style.left=e.clientX+'px';$('ghost').style.top=e.clientY+'px';clearTarget();targetAt(e.clientX,e.clientY)?.classList.add('target');}
-function finishDrag(e,cancel=false){if(!drag||drag.pointer!==e.pointerId)return;const d=drag;const target=cancel?null:targetAt(e.clientX,e.clientY);const toggle=!cancel&&document.elementFromPoint(e.clientX,e.clientY)?.closest('#libraryToggle');drag=null;try{document.body.releasePointerCapture(e.pointerId);}catch{}$('ghost').hidden=true;clearTarget();if(target)put(d.id,target.dataset.slot);else if(toggle&&d.from)remove(d.from);else{if(d.wasLibrary)setLibrary(true);render();}}
-window.addEventListener('pointermove',moveDrag,{passive:false});window.addEventListener('pointerup',e=>finishDrag(e));window.addEventListener('pointercancel',e=>finishDrag(e,true));window.addEventListener('blur',()=>{if(drag){const d=drag;drag=null;$('ghost').hidden=true;clearTarget();if(d.wasLibrary)setLibrary(true);}points.clear();gesture=null;});
-$('libraryToggle').onclick=()=>setLibrary(true);$('closeLibrary').onclick=()=>setLibrary(false);$('help').onclick=help;$('undo').onclick=undo;$('reset').onclick=()=>confirmModal('重新開始？','將清除本次探索、對話、配對、撤銷紀錄及地圖位置，保留班級座號。',()=>{state=fresh();state.tutorial=true;setLibrary(false);fit();save();render();});
+// 用 Pointer Events 自行處理圖片上的橫向滑動，以免瀏覽器在長按後取消拖曳。
+function clearCardGesture(keepCapture=false){
+ const g=cardGesture;if(!g)return null;cardGesture=null;clearTimeout(g.timer);
+ g.picture.classList.remove('holding');
+ if(!keepCapture)try{if(document.body.hasPointerCapture(g.pointer))document.body.releasePointerCapture(g.pointer);}catch{}
+ return g;
+}
+function beginCardGesture(e,id,used){
+ if(drag||cardGesture||!library||e.button!==0||!e.isPrimary)return;
+ if(e.pointerType==='mouse'){if(!used)startDrag(e,id,null);return;}
+ if(e.cancelable)e.preventDefault();
+ const g={id,used,pointer:e.pointerId,picture:e.currentTarget,x:e.clientX,y:e.clientY,lastX:e.clientX,lastY:e.clientY,scroll:$('cards').scrollLeft,scrolling:used,timer:null};
+ cardGesture=g;
+ try{document.body.setPointerCapture(e.pointerId);}catch{}
+ if(!used){
+  g.picture.classList.add('holding');
+  g.timer=setTimeout(()=>{
+   if(cardGesture!==g||g.scrolling||!library||!active||drag)return;
+   clearCardGesture(true);
+   startDrag({pointerId:g.pointer,clientX:g.lastX,clientY:g.lastY,cancelable:false,preventDefault(){}},id,null,true);
+  },CARD_HOLD_MS);
+ }
+}
+function moveCardGesture(e){
+ const g=cardGesture;if(!g||g.pointer!==e.pointerId)return;
+ if(e.cancelable)e.preventDefault();g.lastX=e.clientX;g.lastY=e.clientY;
+ const dx=e.clientX-g.x,dy=e.clientY-g.y;
+ if(!g.scrolling&&Math.hypot(dx,dy)>=CARD_MOVE_TOLERANCE){
+  g.scrolling=true;clearTimeout(g.timer);g.picture.classList.remove('holding');
+ }
+ if(g.scrolling)$('cards').scrollLeft=g.scroll-dx;
+}
+function endCardGesture(e){if(cardGesture?.pointer===e.pointerId)clearCardGesture();}
+window.addEventListener('pointermove',moveCardGesture,{passive:false});
+window.addEventListener('pointerup',endCardGesture);
+window.addEventListener('pointercancel',endCardGesture);
+window.addEventListener('pointerdown',e=>{if(cardGesture&&cardGesture.pointer!==e.pointerId)clearCardGesture();},true);
+document.body.addEventListener('lostpointercapture',e=>{if(e.target===document.body)endCardGesture(e);});
+$('cards').addEventListener('contextmenu',e=>e.preventDefault());
+document.addEventListener('visibilitychange',()=>{if(document.hidden)clearCardGesture();});
+function startDrag(e,id,from,requireMovement=false){if(drag||!cardIds.includes(id))return;e.preventDefault();try{document.body.setPointerCapture(e.pointerId);}catch{}drag={id,from,pointer:e.pointerId,wasLibrary:library,requireMovement,originX:e.clientX,originY:e.clientY,moved:!requireMovement};setLibrary(false);render();$('ghost').replaceChildren(pic(id));$('ghost').hidden=false;moveDrag(e);}
+function moveDrag(e){if(!drag||drag.pointer!==e.pointerId)return;if(e.cancelable)e.preventDefault();if(Math.hypot(e.clientX-drag.originX,e.clientY-drag.originY)>=CARD_MOVE_TOLERANCE)drag.moved=true;$('ghost').style.left=e.clientX+'px';$('ghost').style.top=e.clientY+'px';clearTarget();if(drag.moved)targetAt(e.clientX,e.clientY)?.classList.add('target');}
+function finishDrag(e,cancel=false){if(!drag||drag.pointer!==e.pointerId)return;const d=drag;cancel=cancel||!d.moved;const target=cancel?null:targetAt(e.clientX,e.clientY);const toggle=!cancel&&document.elementFromPoint(e.clientX,e.clientY)?.closest('#libraryToggle');drag=null;try{document.body.releasePointerCapture(e.pointerId);}catch{}$('ghost').hidden=true;clearTarget();if(target)put(d.id,target.dataset.slot);else if(toggle&&d.from)remove(d.from);else{if(d.wasLibrary)setLibrary(true);render();}}
+window.addEventListener('pointermove',moveDrag,{passive:false});window.addEventListener('pointerup',e=>finishDrag(e));window.addEventListener('pointercancel',e=>finishDrag(e,true));window.addEventListener('blur',()=>{clearCardGesture();if(drag){const d=drag;drag=null;$('ghost').hidden=true;clearTarget();if(d.wasLibrary)setLibrary(true);}points.clear();gesture=null;});
+$('libraryToggle').onclick=()=>setLibrary(true);$('closeLibrary').onclick=()=>setLibrary(false);$('help').onclick=help;$('undo').onclick=undo;$('reset').onclick=()=>confirmModal('重新開始？','將清除本次探索、對話、配對、撤銷紀錄及地圖位置，保留班級座號。',()=>{state=fresh();state.tutorial=true;setLibrary(false);libraryScroll=0;fit();save();render();});
 $('switch').onclick=()=>confirmModal('返回身分選擇？','目前進度會保留在本機，已連線時也會同步至教師端。',()=>{save();sessionVersion++;active=false;identity=null;writeLocal(idKey,null);$('toolbar').hidden=true;$('game').hidden=true;$('login').hidden=false;chosenSeat=null;renderSeats();});
 $('next').onclick=()=>{state.page=2;save();location.href='activity2.html';};
 function renderSeats(){const c=$('classSelect').value;$('seats').replaceChildren();for(const s of rosterData[c]||[]){let b=makeButton(String(s).padStart(2,'0'),()=>{chosenSeat=s;renderSeats();},chosenSeat===s?'active':'');b.setAttribute('aria-pressed',String(chosenSeat===s));$('seats').append(b);}$('enter').disabled=chosenSeat===null;}
-function enter(c,s){sessionVersion++;identity={class:String(c),seat:String(s)};state=sanitize(readLocal(stateKey(c,s)));state.page=1;active=true;setLibrary(false);writeLocal(idKey,identity);$('identity').textContent=`${c} 班 ${s} 號`;$('login').hidden=true;$('toolbar').hidden=false;$('game').hidden=false;requestAnimationFrame(fit);save();render();if(!state.tutorial)help();}
+function enter(c,s){sessionVersion++;identity={class:String(c),seat:String(s)};state=sanitize(readLocal(stateKey(c,s)));state.page=1;active=true;setLibrary(false);libraryScroll=0;writeLocal(idKey,identity);$('identity').textContent=`${c} 班 ${s} 號`;$('login').hidden=true;$('toolbar').hidden=false;$('game').hidden=false;requestAnimationFrame(fit);save();render();if(!state.tutorial)help();}
 $('classSelect').onchange=()=>{chosenSeat=null;renderSeats();};$('enter').onclick=()=>enter($('classSelect').value,chosenSeat);
 const bg=$('classroom');bg.onload=()=>{if(!preview&&Math.abs(bg.naturalWidth/bg.naturalHeight-W/H)>.025){$('previewNote').textContent='正式底圖比例與原圖不同，請保留原圖尺寸比例以維持互動位置。';$('previewNote').hidden=false;}};bg.onerror=()=>{if(preview){$('previewNote').textContent='找不到底圖，請放入 assets/classroom.png';return;}preview=true;$('previewNote').hidden=false;bg.src='assets/classroom-preview.png';if(active)render();};bg.src='assets/classroom.png';
 // 圖卡及 GIF 預載；缺檔時以介面文字替代，避免阻斷測試。

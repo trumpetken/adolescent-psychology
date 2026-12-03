@@ -35,3 +35,17 @@
     bottom: auto;
     transform: rotate(225deg);
 }
+
+/* 圖卡庫：手指滑動與長按拖曳分離（保留原本的對話框設定） */
+#cards .picture {
+    touch-action: none;
+    user-select: none;
+    -webkit-user-select: none;
+    -webkit-touch-callout: none;
+}
+#cards .picture img { -webkit-user-drag: none; -webkit-touch-callout: none; }
+#cards .cardbadge { pointer-events: none; }
+#cards .picture.holding { box-shadow: inset 0 0 0 3px #287975; }
+@media (max-width: 700px) {
+    #library .libhead small { display: block; flex: 1 0 100%; order: 1; }
+}
