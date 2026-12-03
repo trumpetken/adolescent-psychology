@@ -97,6 +97,25 @@ window.addEventListener('pointercancel',endCardGesture);
 window.addEventListener('pointerdown',e=>{if(cardGesture&&cardGesture.pointer!==e.pointerId)clearCardGesture();},true);
 document.body.addEventListener('lostpointercapture',e=>{if(e.target===document.body)endCardGesture(e);});
 $('cards').addEventListener('contextmenu',e=>e.preventDefault());
+// 防止遊戲進行時觸發原生文字選取
+document.addEventListener('selectstart', e => {
+    if (active) e.preventDefault();
+});
+
+// 清除 Safari 意外產生的文字選取範圍
+document.addEventListener('selectionchange', () => {
+    if (!active) return;
+
+    const selection = window.getSelection();
+    if (selection && !selection.isCollapsed) {
+        selection.removeAllRanges();
+    }
+});
+
+// 防止長按時觸發瀏覽器原生選單
+document.addEventListener('contextmenu', e => {
+    if (active) e.preventDefault();
+});
 document.addEventListener('visibilitychange',()=>{if(document.hidden)clearCardGesture();});
 function startDrag(e,id,from,requireMovement=false){if(drag||!cardIds.includes(id))return;e.preventDefault();try{document.body.setPointerCapture(e.pointerId);}catch{}drag={id,from,pointer:e.pointerId,wasLibrary:library,requireMovement,originX:e.clientX,originY:e.clientY,moved:!requireMovement};setLibrary(false);render();$('ghost').replaceChildren(pic(id));$('ghost').hidden=false;moveDrag(e);}
 function moveDrag(e){if(!drag||drag.pointer!==e.pointerId)return;if(e.cancelable)e.preventDefault();if(Math.hypot(e.clientX-drag.originX,e.clientY-drag.originY)>=CARD_MOVE_TOLERANCE)drag.moved=true;$('ghost').style.left=e.clientX+'px';$('ghost').style.top=e.clientY+'px';clearTarget();if(drag.moved)targetAt(e.clientX,e.clientY)?.classList.add('target');}
